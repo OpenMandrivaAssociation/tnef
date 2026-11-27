@@ -1,19 +1,16 @@
 Summary:	Decodes MS-TNEF attachments
 Name:		tnef
-Version:	1.4.18
-Release:	2
+Version:	1.5.0
+Release:	1
 License:	GPL
 Group:		Networking/Mail
 URL:		https://sourceforge.net/projects/tnef/
 Source0:	https://github.com/verdammelt/tnef/archive/%{version}.tar.gz
 BuildRequires:	automake
-BuildRequires:	libtool-base
-BuildRequires:	slibtool
 BuildRequires:	make
 BuildRequires:	mawk
 BuildRequires:	gettext-devel
 BuildRequires:	autoconf2.5
-BuildRequires:	libtool
 
 %description
 TNEF is a program for unpacking MIME attachments of type "application/ms-tnef".
@@ -28,13 +25,42 @@ Microsoft Outlook to view the attachment.
 
 %build
 autoreconf -fiv
-%serverbuild
 %configure
+%make_build
 
-%make
+# Parsing and writing attachments dominate. The test corpus covers
+# listing, body extraction, and path checks.
+%pgo
+tnef=
+for cand in ./src/tnef ./_OMV_rpm_build/src/tnef; do
+	if [ -x "$cand" ]; then
+		tnef=$cand
+		break
+	fi
+done
+if [ -z "$tnef" ]; then
+	echo "PGO: instrumented tnef not found" >&2
+	find . -name tnef -type f || true
+	exit 1
+fi
+train=$(mktemp -d)
+trap 'rm -rf "$train"' EXIT
+for f in tests/files/datafiles/*.tnef; do
+	"$tnef" -t "$f" >/dev/null
+	"$tnef" --list-with-mime-types "$f" >/dev/null
+	"$tnef" --overwrite --directory "$train" --save-body --body-pref=ALL "$f" >/dev/null || true
+	"$tnef" --overwrite --use-paths --unix-paths --directory "$train" "$f" >/dev/null || true
+done
+for pref in r h t rh ALL; do
+	"$tnef" --overwrite --directory "$train" --save-body --body-pref="$pref" \
+		tests/files/datafiles/no-body.tnef >/dev/null
+	"$tnef" --overwrite --directory "$train" --save-body --body-pref="$pref" \
+		tests/files/datafiles/one-file.tnef >/dev/null
+done
 
 %check
-make check
+# The cmdline tests unpack into one directory. A parallel run collides.
+make -j1 check
 
 %install
 %makeinstall_std
